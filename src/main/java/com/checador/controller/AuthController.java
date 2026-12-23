@@ -164,44 +164,56 @@ public class AuthController {
         Long tenantId = null;
         String tenantSlug = null;
 
-        // 1. Detectar si el usuario es SUPERUSER (acceso global desde cualquier slug o sin slug)
-        java.util.List<Long> superuserTenants = jdbcTemplate.query(
-                "SELECT tenant_id FROM users WHERE " +
-                "(LOWER(username) = LOWER(?) OR LOWER(COALESCE(email, '')) = LOWER(?) OR LOWER(full_name) = LOWER(?) OR REPLACE(LOWER(full_name), ' ', '') = REPLACE(LOWER(?), ' ', '')) " +
-                "AND role = 'SUPERUSER'",
-                (rs, rowNum) -> rs.getLong("tenant_id"),
-                username, username, username, username
-        );
-
-        if (!superuserTenants.isEmpty()) {
-            tenantId = 0L;
-            tenantSlug = null;
-        } else if (slug != null && !slug.isBlank()) {
-            try {
-                tenantId = jdbcTemplate.queryForObject(
-                        "SELECT tenant_id FROM tenant_settings WHERE slug = ?", Long.class, slug);
-                tenantSlug = slug;
-            } catch (org.springframework.dao.EmptyResultDataAccessException e) {
-                return ResponseEntity.status(401).body(Map.of("error", "Empresa no encontrada o credenciales inválidas."));
-            }
-        } else {
-            java.util.List<Long> matchedTenants = jdbcTemplate.query(
+        try {
+            // 1. Detectar si el usuario es SUPERUSER (acceso global desde cualquier slug o sin slug)
+            java.util.List<Long> superuserTenants = jdbcTemplate.query(
                     "SELECT tenant_id FROM users WHERE " +
-                    "LOWER(username) = LOWER(?) OR LOWER(COALESCE(email, '')) = LOWER(?) OR LOWER(full_name) = LOWER(?) OR REPLACE(LOWER(full_name), ' ', '') = REPLACE(LOWER(?), ' ', '')",
+                    "(LOWER(username) = LOWER(?) OR LOWER(COALESCE(email, '')) = LOWER(?) OR LOWER(full_name) = LOWER(?) OR REPLACE(LOWER(full_name), ' ', '') = REPLACE(LOWER(?), ' ', '')) " +
+                    "AND role = 'SUPERUSER'",
                     (rs, rowNum) -> rs.getLong("tenant_id"),
                     username, username, username, username
             );
-            if (matchedTenants.isEmpty()) {
-                return ResponseEntity.status(401).body(Map.of("error", "Credenciales incorrectas. Verifica tu usuario o contraseña."));
+
+            if (!superuserTenants.isEmpty()) {
+                tenantId = 0L;
+                tenantSlug = null;
+            } else if (slug != null && !slug.isBlank()) {
+                java.util.List<Long> slugTenants = jdbcTemplate.query(
+                        "SELECT tenant_id FROM tenant_settings WHERE slug = ?",
+                        (rs, rowNum) -> rs.getLong("tenant_id"),
+                        slug
+                );
+                if (slugTenants.isEmpty()) {
+                    return ResponseEntity.status(401).body(Map.of("error", "Empresa no encontrada o credenciales inválidas."));
+                }
+                tenantId = slugTenants.get(0);
+                tenantSlug = slug;
+            } else {
+                java.util.List<Long> matchedTenants = jdbcTemplate.query(
+                        "SELECT tenant_id FROM users WHERE " +
+                        "LOWER(username) = LOWER(?) OR LOWER(COALESCE(email, '')) = LOWER(?) OR LOWER(full_name) = LOWER(?) OR REPLACE(LOWER(full_name), ' ', '') = REPLACE(LOWER(?), ' ', '')",
+                        (rs, rowNum) -> rs.getLong("tenant_id"),
+                        username, username, username, username
+                );
+                if (matchedTenants.isEmpty()) {
+                    return ResponseEntity.status(401).body(Map.of("error", "Credenciales incorrectas. Verifica tu usuario o contraseña."));
+                }
+                if (matchedTenants.size() > 1) {
+                    return ResponseEntity.status(401).body(Map.of("error", "Este usuario pertenece a múltiples empresas. Por favor ingresa desde el enlace de tu empresa o especifica el identificador (slug)."));
+                }
+                tenantId = matchedTenants.get(0);
+                java.util.List<String> slugs = jdbcTemplate.query(
+                        "SELECT slug FROM tenant_settings WHERE tenant_id = ?",
+                        (rs, rowNum) -> rs.getString("slug"),
+                        tenantId
+                );
+                if (!slugs.isEmpty()) {
+                    tenantSlug = slugs.get(0);
+                }
             }
-            if (matchedTenants.size() > 1) {
-                return ResponseEntity.status(401).body(Map.of("error", "Este usuario pertenece a múltiples empresas. Por favor ingresa desde el enlace de tu empresa o especifica el identificador (slug)."));
-            }
-            tenantId = matchedTenants.get(0);
-            try {
-                tenantSlug = jdbcTemplate.queryForObject(
-                        "SELECT slug FROM tenant_settings WHERE tenant_id = ?", String.class, tenantId);
-            } catch (Exception ignored) {}
+        } catch (org.springframework.dao.DataAccessException e) {
+            System.err.println("[LOGIN DB ERROR] " + e.getClass().getSimpleName() + ": " + e.getMessage());
+            return ResponseEntity.status(503).body(Map.of("error", "No se pudo conectar con la base de datos. Por favor intenta de nuevo en unos segundos."));
         }
 
         com.checador.security.TenantContext.setTenantId(tenantId);

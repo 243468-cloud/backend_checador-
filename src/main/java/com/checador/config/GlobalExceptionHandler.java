@@ -66,8 +66,9 @@ public class GlobalExceptionHandler {
 
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, String>> handleAll(Exception ex) {
-        // Log interno (en producción usaría un logger con trace ID)
+        // Log interno para diagnóstico en Render
         System.err.println("[ERROR] " + ex.getClass().getSimpleName() + ": " + ex.getMessage());
+        ex.printStackTrace();
         return ResponseEntity.status(HttpStatus.INTERNAL_SERVER_ERROR)
                 .body(Map.of("error", "Error interno del servidor. Por favor intenta más tarde."));
     }
